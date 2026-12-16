@@ -49,20 +49,25 @@ RUN mkdir -p /var/www/html/storage /var/www/html/bootstrap/cache /etc/caddy  \
 # Configuration du serveur web
 COPY Caddyfile /etc/caddy/Caddyfile
 
-# Copie du code source
-COPY --chown=www-data:www-data . /var/www/html
-
-# Injection des assets compilés depuis le stage 1
-COPY --from=assets-builder --chown=www-data:www-data /app/public/build /var/www/html/public/build
-
 # Mitigation
 COPY php/99-mitigations.ini /usr/local/etc/php/conf.d/99-mitigations.ini
 
 USER www-data
 WORKDIR /var/www/html
 
-# Installation des dépendances PHP (production)
-RUN composer install --no-dev --optimize-autoloader --no-interaction --no-progress
+# Dépendances PHP (production) installées avant le code source : cette couche reste en cache
+# tant que composer.json / composer.lock ne changent pas.
+COPY --chown=www-data:www-data composer.json composer.lock ./
+RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress
+
+# Copie du code source
+COPY --chown=www-data:www-data . /var/www/html
+
+# Injection des assets compilés depuis le stage 1
+COPY --from=assets-builder --chown=www-data:www-data /app/public/build /var/www/html/public/build
+
+# Autoloader optimisé et découverte des packages, une fois le code en place
+RUN composer dump-autoload --no-dev --optimize --no-interaction
 
 # Version déployée, renseignée par la CI et exposée par /api/system-info
 ARG APP_COMMIT
