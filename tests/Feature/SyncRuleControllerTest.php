@@ -106,6 +106,26 @@ class SyncRuleControllerTest extends TestCase
             );
     }
 
+    public function test_index_keeps_the_matches_of_each_rule_separate(): void
+    {
+        $user = User::factory()->create();
+        DirectoryUser::create(['id' => 'du-1', 'display_name' => 'Alice Martin', 'department' => 'IT', 'account_enabled' => true, 'content_hash' => 'h']);
+        DirectoryUser::create(['id' => 'du-2', 'display_name' => 'Bruno Petit', 'department' => 'RH', 'account_enabled' => true, 'content_hash' => 'h']);
+        DirectoryUser::create(['id' => 'du-3', 'display_name' => 'Chloé Roux', 'department' => 'RH', 'account_enabled' => true, 'content_hash' => 'h']);
+        SyncRule::create(['user_id' => $user->id, 'name' => 'IT', 'department' => 'IT', 'match_type' => 'exact', 'enabled' => true]);
+        $this->travel(1)->minute();
+        SyncRule::create(['user_id' => $user->id, 'name' => 'RH', 'department' => 'rh', 'match_type' => 'exact', 'enabled' => true]);
+
+        $this->actingAs($user)
+            ->get(route('rules.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('rules.0.name', 'RH')
+                ->where('rules.0.matched_names', ['Bruno Petit', 'Chloé Roux'])
+                ->where('rules.1.name', 'IT')
+                ->where('rules.1.matched_names', ['Alice Martin'])
+            );
+    }
+
     public function test_preview_returns_the_count_and_names_without_persisting_anything(): void
     {
         $user = User::factory()->create();
