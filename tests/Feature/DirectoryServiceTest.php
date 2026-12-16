@@ -108,12 +108,48 @@ class DirectoryServiceTest extends TestCase
         DirectoryUser::create(['id' => 'gone', 'display_name' => 'Old', 'mobile_phone' => '0600000000', 'content_hash' => 'x']);
 
         Http::fake([
-            'graph.microsoft.com/v1.0/users*' => Http::response(['value' => []], 200),
+            'graph.microsoft.com/v1.0/users*' => Http::response([
+                'value' => [['id' => 'stays', 'displayName' => 'New', 'mobilePhone' => '0600000001', 'businessPhones' => []]],
+            ], 200),
         ]);
 
         app(DirectoryService::class)->refresh($user);
 
         $this->assertTrue(DirectoryUser::withTrashed()->find('gone')->trashed());
+    }
+
+    public function test_an_empty_import_does_not_wipe_the_local_directory(): void
+    {
+        $user = $this->makeAuthenticatedUser();
+        DirectoryUser::create(['id' => 'kept', 'display_name' => 'Kept', 'mobile_phone' => '0600000000', 'content_hash' => 'x']);
+
+        Http::fake([
+            'graph.microsoft.com/v1.0/users*' => Http::response(['value' => []], 200),
+        ]);
+
+        app(DirectoryService::class)->refresh($user);
+
+        $this->assertFalse(DirectoryUser::withTrashed()->find('kept')->trashed());
+    }
+
+    public function test_a_person_back_in_the_directory_is_restored_and_updated(): void
+    {
+        $user = $this->makeAuthenticatedUser();
+        $directoryUser = DirectoryUser::create(['id' => 'back', 'display_name' => 'Old name', 'mobile_phone' => '0600000000', 'content_hash' => 'x']);
+        $directoryUser->delete();
+
+        Http::fake([
+            'graph.microsoft.com/v1.0/users*' => Http::response([
+                'value' => [['id' => 'back', 'displayName' => 'New name', 'mobilePhone' => '0600000001', 'businessPhones' => []]],
+            ], 200),
+        ]);
+
+        app(DirectoryService::class)->refresh($user);
+
+        $restored = DirectoryUser::find('back');
+        $this->assertNotNull($restored);
+        $this->assertSame('New name', $restored->display_name);
+        $this->assertSame(DirectoryUser::computeHash($restored->only(DirectoryUser::SYNCED_FIELDS)), $restored->content_hash);
     }
 
     public function test_pagination_follows_next_link(): void

@@ -13,6 +13,26 @@ class DirectoryService
 {
     protected const SELECT_FIELDS = 'id,displayName,givenName,surname,mail,mobilePhone,businessPhones,jobTitle,department,officeLocation,accountEnabled,companyName';
 
+    /**
+     * Colonnes mises à jour quand la personne existe déjà ; deleted_at est remis à null
+     * pour restaurer une personne revenue dans l'annuaire.
+     */
+    protected const UPSERT_UPDATE_COLUMNS = [
+        'display_name',
+        'given_name',
+        'surname',
+        'mail',
+        'mobile_phone',
+        'business_phone',
+        'job_title',
+        'department',
+        'office_location',
+        'account_enabled',
+        'company_name',
+        'content_hash',
+        'deleted_at',
+    ];
+
     public function refreshIfStale(User $user): void
     {
         $lock = Cache::lock('directory:refresh', 900);
@@ -40,24 +60,37 @@ class DirectoryService
     {
         $client = new GraphClient($user);
 
-        $path = '/users?$select='.self::SELECT_FIELDS.'&$top=999';
         $seenIds = [];
+        $received = 0;
         $skipped = 0;
 
-        do {
-            $response = $client->get($this->isFullUrl($path) ? $this->stripBaseUrl($path) : $path);
-            $payload = $response->json();
+        foreach ($client->paginate('/users?$select='.self::SELECT_FIELDS.'&$top=999') as $entries) {
+            $received += count($entries);
+            $rows = [];
 
-            foreach ($payload['value'] ?? [] as $entry) {
-                if ($this->upsert($entry)) {
-                    $seenIds[] = $entry['id'];
-                } else {
+            foreach ($entries as $entry) {
+                $row = $this->toRow($entry);
+
+                if ($row === null) {
                     $skipped++;
+
+                    continue;
                 }
+
+                $rows[] = $row;
+                $seenIds[] = $row['id'];
             }
 
-            $path = $payload['@odata.nextLink'] ?? null;
-        } while ($path);
+            if ($rows !== []) {
+                DirectoryUser::query()->upsert($rows, ['id'], self::UPSERT_UPDATE_COLUMNS);
+            }
+        }
+
+        if ($received === 0) {
+            Log::warning('Annuaire M365 : Graph n\'a renvoyé aucune personne, rafraîchissement ignoré pour ne pas vider l\'annuaire local.');
+
+            return;
+        }
 
         $removed = DirectoryUser::query()->whereNotIn('id', $seenIds)->delete();
 
@@ -77,13 +110,20 @@ class DirectoryService
         }
     }
 
-    protected function upsert(array $entry): bool
+    /**
+     * Convertit une entrée Graph en ligne de la table directory_users, ou null si la personne
+     * n'a ni téléphone mobile ni téléphone professionnel.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>|null
+     */
+    protected function toRow(array $entry): ?array
     {
         $businessPhone = $entry['businessPhones'][0] ?? null;
         $mobilePhone = $entry['mobilePhone'] ?? null;
 
         if (blank($mobilePhone) && blank($businessPhone)) {
-            return false;
+            return null;
         }
 
         $attributes = [
@@ -96,28 +136,15 @@ class DirectoryService
             'job_title' => $entry['jobTitle'] ?? null,
             'department' => $entry['department'] ?? null,
             'office_location' => $entry['officeLocation'] ?? null,
-            'account_enabled' => $entry['accountEnabled'] ?? true,
+            'account_enabled' => (bool) ($entry['accountEnabled'] ?? true),
             'company_name' => $entry['companyName'] ?? null,
         ];
 
-        $attributes['content_hash'] = DirectoryUser::computeHash($attributes);
-
-        $directoryUser = DirectoryUser::withTrashed()->updateOrCreate(['id' => $entry['id']], $attributes);
-
-        if ($directoryUser->trashed()) {
-            $directoryUser->restore();
-        }
-
-        return true;
-    }
-
-    protected function isFullUrl(string $path): bool
-    {
-        return str_starts_with($path, 'http://') || str_starts_with($path, 'https://');
-    }
-
-    protected function stripBaseUrl(string $url): string
-    {
-        return str_replace(rtrim(config('graph.base_url'), '/'), '', $url);
+        return [
+            'id' => $entry['id'],
+            ...$attributes,
+            'content_hash' => DirectoryUser::computeHash($attributes),
+            'deleted_at' => null,
+        ];
     }
 }

@@ -14,13 +14,26 @@ use Throwable;
 
 class ContactSyncService
 {
-    public function __construct(protected RuleMatcher $ruleMatcher)
-    {
-    }
+    /**
+     * Durée pendant laquelle la photo M365 mise en cache dans avatars/ est réutilisée
+     * plutôt que retéléchargée depuis Graph.
+     */
+    protected const PHOTO_CACHE_TTL_HOURS = 24;
+
+    /**
+     * IDs des contacts présents dans le dossier Contacts par défaut de l'utilisateur,
+     * chargés une seule fois par exécution et seulement si nécessaire.
+     *
+     * @var array<string, true>|null
+     */
+    protected ?array $existingContactIds = null;
+
+    public function __construct(protected RuleMatcher $ruleMatcher) {}
 
     public function run(User $user): void
     {
         $client = new GraphClient($user);
+        $this->existingContactIds = null;
 
         $ruleMatches = $this->ruleMatcher->matchedDirectoryUsers($user);
 
@@ -79,9 +92,7 @@ class ContactSyncService
         $needsPhoto = is_null($selection->photo_synced_at);
 
         if ($selection->outlook_contact_id && $selection->last_hash === $directoryUser->content_hash) {
-            $check = $client->get("/me/contacts/{$selection->outlook_contact_id}?\$select=id");
-
-            if ($check->status() !== 404) {
+            if ($this->contactStillExists($client, $selection->outlook_contact_id)) {
                 if ($needsPhoto) {
                     $this->syncPhoto($client, $selection, $directoryUser);
                 }
@@ -135,17 +146,59 @@ class ContactSyncService
     protected function syncPhoto(GraphClient $client, SyncSelection $selection, DirectoryUser $directoryUser): void
     {
         try {
-            $photo = $client->getBinaryOrNull("/users/{$directoryUser->id}/photo/\$value")
-                ?? AvatarGenerator::generate($directoryUser->display_name ?? '?');
+            $photo = $this->directoryPhoto($client, $directoryUser);
 
             $client->putBinary("/me/contacts/{$selection->outlook_contact_id}/photo/\$value", $photo, 'image/jpeg');
-
-            Storage::disk('public')->put("avatars/{$directoryUser->id}.jpg", $photo);
 
             $selection->forceFill(['photo_synced_at' => now()])->save();
         } catch (Throwable $e) {
             Log::warning("Échec de synchronisation de la photo pour le contact {$selection->outlook_contact_id} (directory_user {$directoryUser->id}): {$e->getMessage()}");
         }
+    }
+
+    /**
+     * Vérifie qu'un contact existe toujours côté Outlook. Un seul listage paginé du dossier
+     * Contacts remplace un appel Graph par contact ; un ID absent du listage est confirmé par
+     * un appel individuel, car le contact a pu être déplacé dans un autre dossier.
+     */
+    protected function contactStillExists(GraphClient $client, string $contactId): bool
+    {
+        if ($this->existingContactIds === null) {
+            $this->existingContactIds = [];
+
+            foreach ($client->paginate('/me/contacts?$select=id&$top=999') as $contacts) {
+                foreach ($contacts as $contact) {
+                    $this->existingContactIds[$contact['id']] = true;
+                }
+            }
+        }
+
+        if (isset($this->existingContactIds[$contactId])) {
+            return true;
+        }
+
+        return $client->get("/me/contacts/{$contactId}?\$select=id")->status() !== 404;
+    }
+
+    /**
+     * Photo M365 de la personne (ou avatar généré), partagée entre tous les utilisateurs
+     * via le cache avatars/ pour ne la télécharger qu'une fois par période de cache.
+     */
+    protected function directoryPhoto(GraphClient $client, DirectoryUser $directoryUser): string
+    {
+        $disk = Storage::disk('public');
+        $path = "avatars/{$directoryUser->id}.jpg";
+
+        if ($disk->exists($path) && $disk->lastModified($path) > now()->subHours(self::PHOTO_CACHE_TTL_HOURS)->getTimestamp()) {
+            return $disk->get($path);
+        }
+
+        $photo = $client->getBinaryOrNull("/users/{$directoryUser->id}/photo/\$value")
+            ?? AvatarGenerator::generate($directoryUser->display_name ?? '?');
+
+        $disk->put($path, $photo);
+
+        return $photo;
     }
 
     protected function removeContactIfAny(GraphClient $client, User $user, SyncSelection $selection): void

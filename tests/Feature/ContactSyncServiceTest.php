@@ -186,7 +186,7 @@ class ContactSyncServiceTest extends TestCase
         ]);
 
         Http::fake([
-            'graph.microsoft.com/v1.0/me/contacts/outlook-contact-1*' => Http::response(['id' => 'outlook-contact-1'], 200),
+            'graph.microsoft.com/v1.0/me/contacts?*' => Http::response(['value' => [['id' => 'outlook-contact-1']]], 200),
         ]);
 
         app(ContactSyncService::class)->run($user);
@@ -227,7 +227,42 @@ class ContactSyncServiceTest extends TestCase
         $this->assertSame(1, SyncLog::where('action', 'updated')->count());
     }
 
-    public function test_it_only_verifies_existence_when_nothing_changed(): void
+    public function test_it_only_lists_contacts_once_when_nothing_changed(): void
+    {
+        $user = $this->makeAuthenticatedUser();
+
+        foreach (['du-1', 'du-2', 'du-3'] as $index => $directoryUserId) {
+            DirectoryUser::create([
+                'id' => $directoryUserId,
+                'display_name' => "Person {$index}",
+                'content_hash' => 'same-hash',
+            ]);
+
+            SyncSelection::create([
+                'user_id' => $user->id,
+                'directory_user_id' => $directoryUserId,
+                'source' => 'manual',
+                'enabled' => true,
+                'outlook_contact_id' => "outlook-contact-{$index}",
+                'last_hash' => 'same-hash',
+                'photo_synced_at' => now(),
+            ]);
+        }
+
+        Http::fake([
+            'graph.microsoft.com/v1.0/me/contacts?*' => Http::response([
+                'value' => [['id' => 'outlook-contact-0'], ['id' => 'outlook-contact-1'], ['id' => 'outlook-contact-2']],
+            ], 200),
+        ]);
+
+        app(ContactSyncService::class)->run($user);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->method() === 'GET'
+            && str_contains($request->url(), '/me/contacts?$select=id'));
+    }
+
+    public function test_it_does_not_recreate_a_contact_moved_to_another_outlook_folder(): void
     {
         $user = $this->makeAuthenticatedUser();
         $directoryUser = DirectoryUser::create([
@@ -241,21 +276,50 @@ class ContactSyncServiceTest extends TestCase
             'directory_user_id' => $directoryUser->id,
             'source' => 'manual',
             'enabled' => true,
-            'outlook_contact_id' => 'outlook-contact-1',
+            'outlook_contact_id' => 'moved-contact',
             'last_hash' => 'same-hash',
-            // Photo déjà posée sur ce contact : ne doit déclencher aucun appel Graph
-            // supplémentaire (get/put photo) pour ce test qui vérifie le chemin "rien n'a changé".
             'photo_synced_at' => now(),
         ]);
 
         Http::fake([
-            'graph.microsoft.com/v1.0/me/contacts/outlook-contact-1*' => Http::response(['id' => 'outlook-contact-1'], 200),
+            'graph.microsoft.com/v1.0/me/contacts?*' => Http::response(['value' => []], 200),
+            'graph.microsoft.com/v1.0/me/contacts/moved-contact*' => Http::response(['id' => 'moved-contact'], 200),
         ]);
 
         app(ContactSyncService::class)->run($user);
 
-        Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => $request->method() === 'GET');
+        Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+        $this->assertSame('moved-contact', SyncSelection::first()->outlook_contact_id);
+    }
+
+    public function test_it_reuses_the_cached_photo_instead_of_downloading_it_again(): void
+    {
+        $user = $this->makeAuthenticatedUser();
+        $directoryUser = DirectoryUser::create([
+            'id' => 'du-1',
+            'display_name' => 'Alice Martin',
+            'content_hash' => 'hash',
+        ]);
+
+        SyncSelection::create([
+            'user_id' => $user->id,
+            'directory_user_id' => $directoryUser->id,
+            'source' => 'manual',
+            'enabled' => true,
+        ]);
+
+        Storage::disk('public')->put('avatars/du-1.jpg', 'cached-photo-bytes');
+
+        Http::fake([
+            'graph.microsoft.com/v1.0/me/contacts/outlook-contact-1/photo/*' => Http::response('', 204),
+            'graph.microsoft.com/v1.0/me/contacts' => Http::response(['id' => 'outlook-contact-1'], 201),
+        ]);
+
+        app(ContactSyncService::class)->run($user);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/users/du-1/photo'));
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && $request->body() === 'cached-photo-bytes');
     }
 
     public function test_it_recreates_a_contact_deleted_directly_in_outlook(): void
@@ -277,6 +341,7 @@ class ContactSyncServiceTest extends TestCase
         ]);
 
         Http::fake([
+            'graph.microsoft.com/v1.0/me/contacts?*' => Http::response(['value' => []], 200),
             'graph.microsoft.com/v1.0/me/contacts/deleted-in-outlook*' => Http::response([], 404),
             'graph.microsoft.com/v1.0/me/contacts' => Http::response(['id' => 'new-contact-id'], 201),
         ]);

@@ -3,16 +3,16 @@
 namespace App\Services\Graph;
 
 use App\Models\User;
+use Generator;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class GraphClient
 {
-    public function __construct(protected User $user)
-    {
-    }
+    public function __construct(protected User $user) {}
 
     public function get(string $path): Response
     {
@@ -52,6 +52,23 @@ class GraphClient
         return $response->throw();
     }
 
+    /**
+     * Parcourt une collection Graph page par page en suivant les @odata.nextLink.
+     *
+     * @return Generator<int, array<int, array<string, mixed>>>
+     */
+    public function paginate(string $path): Generator
+    {
+        do {
+            $payload = $this->get($path)->json();
+
+            yield $payload['value'] ?? [];
+
+            $nextLink = $payload['@odata.nextLink'] ?? null;
+            $path = $nextLink !== null ? $this->relativePath($nextLink) : null;
+        } while ($path !== null);
+    }
+
     public function getBinaryOrNull(string $path): ?string
     {
         $response = $this->send(fn (PendingRequest $request) => $request->get($this->url($path)));
@@ -74,6 +91,15 @@ class GraphClient
     protected function url(string $path): string
     {
         return rtrim(config('graph.base_url'), '/').'/'.ltrim($path, '/');
+    }
+
+    protected function relativePath(string $url): string
+    {
+        if (! str_starts_with($url, 'http://') && ! str_starts_with($url, 'https://')) {
+            return $url;
+        }
+
+        return str_replace(rtrim(config('graph.base_url'), '/'), '', $url);
     }
 
     protected function send(callable $callback): Response
@@ -102,7 +128,7 @@ class GraphClient
         return Http::withToken($token)
             ->acceptJson()
             ->retry(3, 2000, function ($exception, $request) {
-                if (! $exception instanceof \Illuminate\Http\Client\RequestException) {
+                if (! $exception instanceof RequestException) {
                     return false;
                 }
 
