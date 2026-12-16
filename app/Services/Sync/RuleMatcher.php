@@ -15,7 +15,7 @@ class RuleMatcher
     public function matchedDirectoryUsers(User $user): Collection
     {
         if ($user->sync_all_enabled) {
-            return DirectoryUser::query()->where('account_enabled', true)->get()->keyBy('id');
+            return $this->activeDirectoryUsers()->keyBy('id');
         }
 
         $rules = $user->syncRules()->where('enabled', true)->get();
@@ -24,9 +24,7 @@ class RuleMatcher
             return collect();
         }
 
-        return DirectoryUser::query()
-            ->where('account_enabled', true)
-            ->get()
+        return $this->activeDirectoryUsers()
             ->filter(fn (DirectoryUser $directoryUser) => $rules->contains(
                 fn (SyncRule $rule) => $rule->matches($directoryUser)
             ))
@@ -34,20 +32,29 @@ class RuleMatcher
     }
 
     /**
+     * Personnes actives qui correspondent à la règle, triées par nom. Passer $directoryUsers
+     * (issu de activeDirectoryUsers()) évite de recharger l'annuaire pour chaque règle.
+     *
+     * @param  Collection<int, DirectoryUser>|null  $directoryUsers
      * @return Collection<int, DirectoryUser>
      */
-    public function matchingDirectoryUsers(SyncRule $rule): Collection
+    public function matchingDirectoryUsers(SyncRule $rule, ?Collection $directoryUsers = null): Collection
     {
-        return DirectoryUser::query()
-            ->where('account_enabled', true)
-            ->get()
+        return ($directoryUsers ?? $this->activeDirectoryUsers())
             ->filter(fn (DirectoryUser $directoryUser) => $rule->matches($directoryUser))
             ->sortBy('display_name')
             ->values();
     }
 
-    public function previewCount(SyncRule $rule): int
+    /**
+     * Personnes actives de l'annuaire, limitées aux colonnes utiles au matching des règles.
+     *
+     * @return Collection<int, DirectoryUser>
+     */
+    public function activeDirectoryUsers(): Collection
     {
-        return $this->matchingDirectoryUsers($rule)->count();
+        return DirectoryUser::query()
+            ->where('account_enabled', true)
+            ->get(['id', 'display_name', 'department', 'job_title']);
     }
 }

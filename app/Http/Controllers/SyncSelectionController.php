@@ -21,7 +21,7 @@ class SyncSelectionController extends Controller
             ['source' => 'manual', 'enabled' => $validated['enabled']],
         );
 
-        SyncUserContactsJob::dispatch($request->user()->id);
+        SyncUserContactsJob::dispatch($request->user()->id)->delay(SyncUserContactsJob::DEBOUNCE_SECONDS);
 
         return back();
     }
@@ -34,7 +34,7 @@ class SyncSelectionController extends Controller
 
         $request->user()->update(['sync_all_enabled' => $validated['enabled']]);
 
-        SyncUserContactsJob::dispatch($request->user()->id);
+        SyncUserContactsJob::dispatch($request->user()->id)->delay(SyncUserContactsJob::DEBOUNCE_SECONDS);
 
         return back()->with('success', $validated['enabled']
             ? __('messages.sync_all_enabled')

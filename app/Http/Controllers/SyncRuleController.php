@@ -6,6 +6,7 @@ use App\Jobs\SyncUserContactsJob;
 use App\Models\DirectoryUser;
 use App\Models\SyncRule;
 use App\Services\Sync\RuleMatcher;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -15,8 +16,10 @@ class SyncRuleController extends Controller
 {
     public function index(Request $request, RuleMatcher $ruleMatcher): Response
     {
-        $rules = $request->user()->syncRules()->latest()->get()->map(function (SyncRule $rule) use ($ruleMatcher) {
-            $matches = $ruleMatcher->matchingDirectoryUsers($rule);
+        $directoryUsers = $ruleMatcher->activeDirectoryUsers();
+
+        $rules = $request->user()->syncRules()->latest()->get()->map(function (SyncRule $rule) use ($ruleMatcher, $directoryUsers) {
+            $matches = $ruleMatcher->matchingDirectoryUsers($rule, $directoryUsers);
 
             return [
                 'id' => $rule->id,
@@ -44,7 +47,7 @@ class SyncRuleController extends Controller
 
         $request->user()->syncRules()->create($validated);
 
-        SyncUserContactsJob::dispatch($request->user()->id);
+        SyncUserContactsJob::dispatch($request->user()->id)->delay(SyncUserContactsJob::DEBOUNCE_SECONDS);
 
         return back()->with('success', __('messages.rule_created'));
     }
@@ -55,7 +58,7 @@ class SyncRuleController extends Controller
 
         $syncRule->update($this->validated($request));
 
-        SyncUserContactsJob::dispatch($request->user()->id);
+        SyncUserContactsJob::dispatch($request->user()->id)->delay(SyncUserContactsJob::DEBOUNCE_SECONDS);
 
         return back()->with('success', __('messages.rule_updated'));
     }
@@ -66,12 +69,12 @@ class SyncRuleController extends Controller
 
         $syncRule->delete();
 
-        SyncUserContactsJob::dispatch($request->user()->id);
+        SyncUserContactsJob::dispatch($request->user()->id)->delay(SyncUserContactsJob::DEBOUNCE_SECONDS);
 
         return back()->with('success', __('messages.rule_deleted'));
     }
 
-    public function preview(Request $request, RuleMatcher $ruleMatcher): \Illuminate\Http\JsonResponse
+    public function preview(Request $request, RuleMatcher $ruleMatcher): JsonResponse
     {
         $validated = $request->validate([
             'department' => ['nullable', 'string'],
