@@ -54,9 +54,14 @@ class DirectoryController extends Controller
 
         $directoryUsers = $query->paginate(100)->withQueryString();
 
-        $selections = $user->syncSelections()->get()->keyBy('directory_user_id');
+        $selections = $user->syncSelections()
+            ->whereIn('directory_user_id', $directoryUsers->getCollection()->modelKeys())
+            ->get()
+            ->keyBy('directory_user_id');
 
-        $directoryUsers->getCollection()->transform(function (DirectoryUser $directoryUser) use ($selections, $ruleMatches, $user) {
+        $cachedAvatars = collect(Storage::disk('public')->files('avatars'))->flip();
+
+        $directoryUsers->getCollection()->transform(function (DirectoryUser $directoryUser) use ($selections, $ruleMatches, $user, $cachedAvatars) {
             $selection = $selections->get($directoryUser->id);
             $matchedByRule = $ruleMatches->has($directoryUser->id);
             $source = $selection->source ?? ($matchedByRule ? 'rule' : null);
@@ -66,7 +71,7 @@ class DirectoryController extends Controller
             }
 
             $avatarPath = "avatars/{$directoryUser->id}.jpg";
-            $avatarUrl = Storage::disk('public')->exists($avatarPath)
+            $avatarUrl = $cachedAvatars->has($avatarPath)
                 ? Storage::disk('public')->url($avatarPath)
                 : null;
 

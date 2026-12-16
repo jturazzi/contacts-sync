@@ -37,11 +37,15 @@ class ContactSyncService
 
         $ruleMatches = $this->ruleMatcher->matchedDirectoryUsers($user);
 
-        foreach ($ruleMatches as $directoryUser) {
-            SyncSelection::query()->updateOrCreate(
-                ['user_id' => $user->id, 'directory_user_id' => $directoryUser->id],
-                ['source' => 'rule', 'enabled' => true],
-            );
+        $ruleSelections = $ruleMatches->keys()->map(fn (string $directoryUserId) => [
+            'user_id' => $user->id,
+            'directory_user_id' => $directoryUserId,
+            'source' => 'rule',
+            'enabled' => true,
+        ]);
+
+        foreach ($ruleSelections->chunk(500) as $chunk) {
+            SyncSelection::query()->upsert($chunk->values()->all(), ['user_id', 'directory_user_id'], ['source', 'enabled']);
         }
 
         $selections = $user->syncSelections()->with('directoryUser')->get();

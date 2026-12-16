@@ -38,7 +38,7 @@ class HandleInertiaRequests extends Middleware
             'appVersion' => config('app.version'),
             'githubUrl' => config('app.github_url'),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $request->user()?->only(['id', 'name', 'email', 'avatar']),
                 'microsoftConnected' => $request->user()?->hasValidMicrosoftToken() ?? true,
                 'lastSyncCompletedAt' => $request->user()?->last_sync_completed_at,
             ],

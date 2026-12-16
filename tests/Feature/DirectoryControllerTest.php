@@ -77,4 +77,24 @@ class DirectoryControllerTest extends TestCase
                 ->where('directoryUsers.data.0.display_name', 'Alice Martin')
             );
     }
+
+    public function test_only_the_profile_fields_of_the_user_are_shared_with_the_frontend(): void
+    {
+        $user = User::factory()->create([
+            'access_token' => 'secret-access-token',
+            'refresh_token' => 'secret-refresh-token',
+            'ms_id' => 'ms-object-id',
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('directory.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('auth.user', [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'avatar' => $user->avatar,
+                ])
+            );
+    }
 }

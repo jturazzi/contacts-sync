@@ -170,4 +170,23 @@ class DirectoryServiceTest extends TestCase
 
         $this->assertSame(2, DirectoryUser::count());
     }
+
+    public function test_refresh_updates_the_cached_department_filter(): void
+    {
+        DirectoryUser::create(['id' => 'du-1', 'display_name' => 'Alice', 'department' => 'IT', 'mobile_phone' => '0600000001', 'content_hash' => 'x']);
+        $this->assertSame(['IT'], DirectoryUser::distinctDepartments()->all());
+
+        Http::fake([
+            'graph.microsoft.com/v1.0/users*' => Http::response([
+                'value' => [
+                    ['id' => 'du-1', 'displayName' => 'Alice', 'department' => 'IT', 'mobilePhone' => '0600000001', 'businessPhones' => []],
+                    ['id' => 'du-2', 'displayName' => 'Bruno', 'department' => 'RH', 'mobilePhone' => '0600000002', 'businessPhones' => []],
+                ],
+            ], 200),
+        ]);
+
+        app(DirectoryService::class)->refresh($this->makeAuthenticatedUser());
+
+        $this->assertSame(['IT', 'RH'], DirectoryUser::distinctDepartments()->all());
+    }
 }

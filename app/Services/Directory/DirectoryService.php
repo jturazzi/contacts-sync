@@ -94,6 +94,8 @@ class DirectoryService
 
         $removed = DirectoryUser::query()->whereNotIn('id', $seenIds)->delete();
 
+        Cache::forget(DirectoryUser::FILTER_OPTIONS_CACHE_KEY);
+
         $this->cleanupOrphanedAvatars();
 
         Log::info('Annuaire M365 rafraîchi : '.count($seenIds)." personnes conservées, {$skipped} ignorées (sans téléphone mobile ni professionnel), {$removed} retirées.");
