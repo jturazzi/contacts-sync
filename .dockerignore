@@ -1,0 +1,46 @@
+# Contrôle de version et CI
+.git
+.github
+
+# Dépendances : réinstallées dans l'image (npm ci / composer install --no-dev)
+node_modules
+vendor
+
+# Secrets et environnement local
+.env
+.env.*
+!.env.example
+
+# Assets compilés : produits par le stage assets-builder
+public/build
+public/hot
+public/storage
+
+# Caches et données locales
+bootstrap/cache/*.php
+database/*.sqlite*
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/public/*
+storage/app/private/*
+!storage/**/.gitignore
+
+# Outillage de développement et documentation
+tests
+docs
+.claude
+.mcp.json
+boost.json
+CLAUDE.md
+AGENTS.md
+README*.md
+phpunit.xml
+phpstan.neon
+.phpunit.result.cache
+.phpunit.cache
+.editorconfig
+docker-compose.yml
+Dockerfile
+.dockerignore
