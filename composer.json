@@ -13,7 +13,7 @@
         "laravel/socialite": "^5.33",
         "laravel/tinker": "^3.2.0",
         "sentry/sentry-laravel": "^4.32",
-        "socialiteproviders/microsoft": "^4.14.1",
+        "socialiteproviders/microsoft": "^5.0.0",
         "tightenco/ziggy": "^2.7.0"
     },
     "require-dev": {
